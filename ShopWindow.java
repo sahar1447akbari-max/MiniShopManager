@@ -4,34 +4,33 @@ import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.io.File;
-import java.io.FileWriter;
-import java.io.IOException;
-import java.io.PrintWriter;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Scanner;
 
 public class ShopWindow extends JFrame {
+    private ShopManager manager;
     private DefaultTableModel tableModel;
     private JTable table;
     private JTextField searchField;
     private JLabel statusLabel;
-    private ArrayList<Product> products;
     private ArrayList<Product> shown = new ArrayList<>();
 
-    public ShopWindow() {
-        products = Main.loadProducts();
-        Main.loadSales();
+    public ShopWindow(ShopManager manager) {
+        this.manager = manager;
 
         setTitle("Mini Shop Manager");
         setSize(850, 500);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
 
+        buildTable();
+        buildSearchPanel();
+        buildBottomPanel();
+        refreshTable();
+    }
+
+    // ---------- building the window ----------
+
+    private void buildTable() {
         String[] columns = {"Name", "Price", "Quantity"};
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
@@ -58,7 +57,9 @@ public class ShopWindow extends JFrame {
             }
         });
         add(new JScrollPane(table), BorderLayout.CENTER);
+    }
 
+    private void buildSearchPanel() {
         searchField = new JTextField();
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent e) { refreshTable(); }
@@ -70,7 +71,9 @@ public class ShopWindow extends JFrame {
         topPanel.add(new JLabel("Search: "), BorderLayout.WEST);
         topPanel.add(searchField, BorderLayout.CENTER);
         add(topPanel, BorderLayout.NORTH);
+    }
 
+    private void buildBottomPanel() {
         JButton addButton = new JButton("Add product");
         JButton editButton = new JButton("Edit selected");
         JButton sellButton = new JButton("Sell selected");
@@ -78,7 +81,7 @@ public class ShopWindow extends JFrame {
         JButton reportButton = new JButton("Sales report");
         JButton backupButton = new JButton("Backup");
 
-        addButton.addActionListener(e -> addProduct());
+        addButton.addActionListener(e -> showProductForm(null));
         editButton.addActionListener(e -> editProduct());
         sellButton.addActionListener(e -> sellProduct());
         deleteButton.addActionListener(e -> deleteProduct());
@@ -100,9 +103,9 @@ public class ShopWindow extends JFrame {
         bottomPanel.add(buttonPanel, BorderLayout.CENTER);
         bottomPanel.add(statusLabel, BorderLayout.SOUTH);
         add(bottomPanel, BorderLayout.SOUTH);
-
-        refreshTable();
     }
+
+    // ---------- button actions ----------
 
     private Product getSelectedProduct() {
         int row = table.getSelectedRow();
@@ -113,80 +116,49 @@ public class ShopWindow extends JFrame {
         return shown.get(row);
     }
 
-    private void addProduct() {
-        String name = JOptionPane.showInputDialog(this, "Product name:");
-        if (name == null) {
-            return;
-        }
-        name = name.trim();
-        if (name.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Name cannot be empty!");
-            return;
-        }
-        if (name.contains(",")) {
-            JOptionPane.showMessageDialog(this, "Name cannot contain a comma!");
-            return;
-        }
-        for (Product p : products) {
-            if (p.getName().equalsIgnoreCase(name)) {
-                JOptionPane.showMessageDialog(this, "This product already exists!");
-                return;
-            }
-        }
-        try {
-            String priceText = JOptionPane.showInputDialog(this, "Price:");
-            if (priceText == null) {
-                return;
-            }
-            double price = Double.parseDouble(priceText.trim());
+    // One form window for both Add (existing == null) and Edit.
+    // The entries are checked when the user clicks OK.
+    private void showProductForm(Product existing) {
+        boolean editing = (existing != null);
 
-            String quantityText = JOptionPane.showInputDialog(this, "Quantity:");
-            if (quantityText == null) {
+        JTextField nameField = new JTextField(editing ? existing.getName() : "", 15);
+        JTextField priceField = new JTextField(editing ? String.valueOf(existing.getPrice()) : "", 15);
+        JTextField quantityField = new JTextField(editing ? String.valueOf(existing.getQuantity()) : "", 15);
+        nameField.setEditable(!editing);
+
+        JPanel panel = new JPanel(new GridLayout(3, 2, 6, 6));
+        panel.add(new JLabel("Name:"));
+        panel.add(nameField);
+        panel.add(new JLabel("Price:"));
+        panel.add(priceField);
+        panel.add(new JLabel("Quantity:"));
+        panel.add(quantityField);
+
+        String title = editing ? "Edit product" : "Add product";
+        while (true) {
+            int result = JOptionPane.showConfirmDialog(this, panel, title,
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+            if (result != JOptionPane.OK_OPTION) {
                 return;
             }
-            int quantity = Integer.parseInt(quantityText.trim());
-
-            if (price < 0 || quantity < 0) {
-                JOptionPane.showMessageDialog(this, "Price and quantity cannot be negative!");
+            String error;
+            if (editing) {
+                error = manager.updateProduct(existing, priceField.getText(), quantityField.getText());
+            } else {
+                error = manager.addProduct(nameField.getText(), priceField.getText(), quantityField.getText());
+            }
+            if (error == null) {
+                refreshTable();
                 return;
             }
-
-            products.add(new Product(name, price, quantity));
-            Main.saveProducts(products);
-            refreshTable();
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Please enter valid numbers!");
+            JOptionPane.showMessageDialog(this, error);
         }
     }
 
     private void editProduct() {
         Product p = getSelectedProduct();
-        if (p == null) {
-            return;
-        }
-        String priceText = JOptionPane.showInputDialog(this,
-                "New price for " + p.getName() + " (now " + p.getPrice() + "):");
-        if (priceText == null) {
-            return;
-        }
-        String quantityText = JOptionPane.showInputDialog(this,
-                "New quantity for " + p.getName() + " (now " + p.getQuantity() + "):");
-        if (quantityText == null) {
-            return;
-        }
-        try {
-            double price = Double.parseDouble(priceText.trim());
-            int quantity = Integer.parseInt(quantityText.trim());
-            if (price < 0 || quantity < 0) {
-                JOptionPane.showMessageDialog(this, "Price and quantity cannot be negative!");
-                return;
-            }
-            p.setPrice(price);
-            p.setQuantity(quantity);
-            Main.saveProducts(products);
-            refreshTable();
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Please enter valid numbers!");
+        if (p != null) {
+            showProductForm(p);
         }
     }
 
@@ -199,28 +171,15 @@ public class ShopWindow extends JFrame {
         if (amountText == null) {
             return;
         }
-        try {
-            int amount = Integer.parseInt(amountText.trim());
-            if (amount <= 0) {
-                JOptionPane.showMessageDialog(this, "Amount must be positive!");
-            } else if (amount > p.getQuantity()) {
-                JOptionPane.showMessageDialog(this, "Not enough stock!");
-            } else {
-                p.sell(amount);
-                double total = amount * p.getPrice();
-                Main.totalRevenue += total;
-                Main.totalItemsSold += amount;
-                Main.saveProducts(products);
-                Main.saveSales();
-                logSale(p.getName(), amount, total);
-                refreshTable();
-                if (p.isLowStock()) {
-                    JOptionPane.showMessageDialog(this,
-                            "Warning: low stock for " + p.getName() + " (" + p.getQuantity() + " left)!");
-                }
-            }
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Please enter a whole number!");
+        String error = manager.sellProduct(p, amountText);
+        if (error != null) {
+            JOptionPane.showMessageDialog(this, error);
+            return;
+        }
+        refreshTable();
+        if (p.isLowStock()) {
+            JOptionPane.showMessageDialog(this,
+                    "Warning: low stock for " + p.getName() + " (" + p.getQuantity() + " left)!");
         }
     }
 
@@ -232,45 +191,23 @@ public class ShopWindow extends JFrame {
         int answer = JOptionPane.showConfirmDialog(this,
                 "Delete " + p.getName() + "?", "Confirm", JOptionPane.YES_NO_OPTION);
         if (answer == JOptionPane.YES_OPTION) {
-            products.remove(p);
-            Main.saveProducts(products);
+            manager.deleteProduct(p);
             refreshTable();
-        }
-    }
-
-    private void logSale(String name, int amount, double total) {
-        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-        try (PrintWriter writer = new PrintWriter(new FileWriter("sales_log.txt", true))) {
-            writer.println(time + "," + name + "," + amount + "," + total);
-        } catch (IOException e) {
-            JOptionPane.showMessageDialog(this, "Could not write the sales log!");
         }
     }
 
     private void showReport() {
         StringBuilder sb = new StringBuilder();
-        sb.append("Items sold: ").append(Main.totalItemsSold).append("\n");
-        sb.append(String.format("Total revenue: %.2f%n%n", Main.totalRevenue));
+        sb.append("Items sold: ").append(manager.getTotalItemsSold()).append("\n");
+        sb.append(String.format("Total revenue: %.2f%n%n", manager.getTotalRevenue()));
         sb.append("Recent sales (date, product, amount, total):\n");
 
-        ArrayList<String> lines = new ArrayList<>();
-        File file = new File("sales_log.txt");
-        if (file.exists()) {
-            try (Scanner reader = new Scanner(file)) {
-                while (reader.hasNextLine()) {
-                    lines.add(reader.nextLine());
-                }
-            } catch (Exception e) {
-                sb.append("Could not read the sales log.\n");
-            }
-        }
-        if (lines.isEmpty()) {
+        ArrayList<String> recent = manager.getRecentSales(15);
+        if (recent.isEmpty()) {
             sb.append("No sales recorded yet.\n");
         } else {
-            int shownCount = 0;
-            for (int i = lines.size() - 1; i >= 0 && shownCount < 15; i--) {
-                sb.append(lines.get(i)).append("\n");
-                shownCount++;
+            for (String line : recent) {
+                sb.append(line).append("\n");
             }
         }
 
@@ -281,46 +218,23 @@ public class ShopWindow extends JFrame {
     }
 
     private void backupData() {
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
-        File dir = new File("backup_" + stamp);
-        dir.mkdirs();
-        String[] names = {"products.txt", "sales.txt", "sales_log.txt"};
-        int copied = 0;
-        try {
-            for (String name : names) {
-                File source = new File(name);
-                if (source.exists()) {
-                    Files.copy(source.toPath(), new File(dir, name).toPath(),
-                            StandardCopyOption.REPLACE_EXISTING);
-                    copied++;
-                }
-            }
-            JOptionPane.showMessageDialog(this,
-                    "Backup done! " + copied + " file(s) saved in folder:\n" + dir.getName());
-        } catch (IOException e) {
-            JOptionPane.showMessageDialog(this, "Backup failed!");
-        }
+        JOptionPane.showMessageDialog(this, manager.backup());
     }
+
+    // ---------- updating the screen ----------
 
     private void refreshTable() {
         String filter = searchField.getText().trim().toLowerCase();
         shown.clear();
         tableModel.setRowCount(0);
-        int lowCount = 0;
-        for (Product p : products) {
-            if (p.isLowStock()) {
-                lowCount++;
-            }
+        for (Product p : manager.getProducts()) {
             if (filter.isEmpty() || p.getName().toLowerCase().contains(filter)) {
                 shown.add(p);
                 tableModel.addRow(new Object[]{p.getName(), p.getPrice(), p.getQuantity()});
             }
         }
         statusLabel.setText(String.format("Products: %d  |  Low stock: %d  |  Items sold: %d  |  Revenue: %.2f",
-                products.size(), lowCount, Main.totalItemsSold, Main.totalRevenue));
-    }
-
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new ShopWindow().setVisible(true));
+                manager.getProducts().size(), manager.countLowStock(),
+                manager.getTotalItemsSold(), manager.getTotalRevenue()));
     }
 }
